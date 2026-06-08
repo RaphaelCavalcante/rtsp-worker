@@ -1,0 +1,52 @@
+# docker-compose.yml
+version: '3.8'
+
+services:
+  # MediaMTX Server
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: mediamtx-server
+    ports:
+      - "8554:8554"   # RTSP
+      - "1935:1935"   # RTMP
+      - "8888:8888"   # HLS
+      - "8889:8889"   # WebRTC
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml
+      - ./media/:/videos
+    depends_on:
+      - auth-server
+    restart: unless-stopped
+  #external ffmpeg producer
+  publisher:
+    image: linuxserver/ffmpeg
+    container_name: publisher
+    volumes:
+      - ./media:/videos
+    command: >
+      -re
+      -stream_loop -1
+      -i /videos/oscar_walk.mp4
+      -an
+      -c:v libx264
+      -preset ultrafast
+      -tune zerolatency
+      -rtsp_transport tcp
+      -f rtsp
+      rtsp://mediamtx-server:8554/camera1
+    depends_on:
+      - mediamtx
+  publisher2:
+    image: restreamio/gstreamer:latest
+    container_name: publisher2
+    volumes:
+      - ./media:/videos
+    command: >
+      gst-launch-1.0 -v filesrc location=/videos/oscar_walk.mp4
+      ! decodebin
+      ! x264enc speed-preset=ultrafast tune=zerolatency
+      bitrate=2000 !
+      rtph264pay config-interval=1 aggregate-mode=zero-latency !
+      ! rtspclientsink location=rtsp://mediamtx-server:8554/camera2
+    depends_on:
+      - mediamtx
