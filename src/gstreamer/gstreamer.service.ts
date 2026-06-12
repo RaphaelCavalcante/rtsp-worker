@@ -75,17 +75,21 @@ export class GStreamerService {
       "rtspsrc",
       `location=${rtspUrl}`,
       "latency=200",
+      "protocols=tcp",
       "!",
       "rtph264depay",
       "!",
       "h264parse",
       "!",
+      "video/x-h264,stream-format=avc,alignment=au",
+      "!",
       // kvssink will package and send the stream to Kinesis Video Streams
       "kvssink",
       `stream-name=${streamName}`,
-      "storage-size=512",
+      `aws-region=${process.env.AWS_REGION}`,
+      "storage-size=1024",
     ];
-
+    console.log(pipelineArgs);
     if (region) {
       pipelineArgs.push(`aws-region=${region}`);
     }
@@ -163,7 +167,21 @@ export class GStreamerService {
     ];
 
     const pipelineArgs2 = [
-      "rtspsrc", `location=${rtspUrl}`, `protocols=tcp`, "latency=100", "!", "rtph264depay", "!", "h264parse", "!", "mpegtsmux", "!", "fdsink", "fd=1"
+      "rtspsrc",
+      `location=${rtspUrl}`,
+      `protocols=tcp`,
+      "latency=100",
+      "!",
+      "rtph264depay",
+      "!",
+      "h264parse",
+      "!",
+      "mpegtsmux",
+      "!",
+      "fdsink",
+      "fd=1",
+      `stream-name=${"SAMPLE-01"}`,
+      `aws-region=${process.env.AWS_REGION}`,
     ];
 
     logger.info(`Starting GStreamer stdout stream: ${streamId}`);

@@ -12,6 +12,7 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-kinesis-video": "^3.1066.0",
     "@types/morgan": "^1.9.10",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
