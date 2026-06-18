@@ -5,7 +5,10 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "start:dev": "tsx watch src/server.ts && export NODE_ENV=development"
+    "start:dev": "tsx watch src/server.ts && export NODE_ENV=development",
+    "start:prod": "tsx src/server.ts && export NODE_ENV=production",
+    "build": "npm run clean && tsc",
+    "prestart": "npm run build"
   },
   "keywords": [],
   "author": "",

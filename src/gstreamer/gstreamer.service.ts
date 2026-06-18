@@ -17,6 +17,7 @@ export class GStreamerService {
     const pipelineArgs = [
       "rtspsrc",
       `location=${rtspUrl}`,
+      "protocols=tcp",
       "latency=200",
       "!",
       "rtph264depay",
@@ -79,14 +80,19 @@ export class GStreamerService {
       "!",
       "rtph264depay",
       "!",
+      "queue",
+      "!",
       "h264parse",
+      "config-interval=-1",
       "!",
       "video/x-h264,stream-format=avc,alignment=au",
       "!",
       // kvssink will package and send the stream to Kinesis Video Streams
       "kvssink",
+      "fragment-duration=1000",
+      "key-frame-fragmentation=true",
       `stream-name=${streamName}`,
-      `aws-region=${process.env.AWS_REGION}`,
+      `aws-region=${process.env.AWS_DEFAULT_REGION}`,
       "storage-size=1024",
     ];
     console.log(pipelineArgs);
@@ -103,16 +109,25 @@ export class GStreamerService {
     });
 
     gstProcess.stderr.on("data", (data: Buffer) => {
+      console.log("---------------data----------------");
+      console.log(data.toString(), "GStreamer process error");
       logger.info(
         `GStreamer(kinesis) stderr [${streamId}]: ${data.toString()}`,
       );
+      
     });
-
+    
     gstProcess.on("close", (code: any) => {
+      console.log("---------------data----------------");
+      console.log(code, "GStreamer process error");
       logger.info(
         `GStreamer(kinesis) process closed [${streamId}] code=${code}`,
       );
-      this.processMap.delete(streamId);
+      //logger.info(
+      //  `\n\n\nRestarting GStreamer(kinesis) [${streamId}]: ${data.toString()}\n\n\n`,
+     // );
+      //this.startKinesisStream(streamId, rtspUrl, streamName, region);
+      //this.processMap.delete(streamId);
     });
 
     gstProcess.on("error", (error: { message: any }) => {
