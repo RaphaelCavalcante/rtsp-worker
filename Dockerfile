@@ -102,4 +102,4 @@ ENV KVS_STREAM_NAME=""
 
 EXPOSE 3000
 
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/server.js"]

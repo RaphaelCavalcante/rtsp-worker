@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { GStreamerService } from "./gstreamer.service";
+import { logger } from "../utils/logger/logger";
 
 const gstreamerService = new GStreamerService();
 
@@ -59,13 +60,18 @@ export class GStreamerController {
   public startKinesis = async (req: Request, res: Response): Promise<void> => {
     try {
       const { streamId, rtspUrl, streamName, region } = req.body;
+      logger.info(
+        `startKinesis request received [${streamId}] rtsp=${rtspUrl} streamName=${streamName} region=${region}`,
+      );
       if (!streamId || !rtspUrl || !streamName) {
         res.status(400).json({ message: 'Missing required fields: streamId, rtspUrl, streamName' });
         return;
       }
       gstreamerService.startKinesisStream(streamId, rtspUrl, streamName, region);
+      logger.info(`startKinesis service call completed [${streamId}]`);
       res.status(201).json({ message: 'GStreamer -> Kinesis stream started', streamId, streamName });
     } catch (err) {
+      logger.error(`startKinesis failed [${req.body?.streamId}]: ${(err as Error).message}`);
       res.status(500).json({ error: (err as Error).message });
     }
   };

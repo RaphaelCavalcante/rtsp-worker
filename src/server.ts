@@ -14,4 +14,4 @@ function shutdown(signal: string){
     })
 }
 process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("SIGINIT", () => shutdown("SIGINIT"))
+process.on("SIGINT", () => shutdown("SIGINT"));

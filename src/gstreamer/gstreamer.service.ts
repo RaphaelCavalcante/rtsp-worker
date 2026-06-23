@@ -4,9 +4,51 @@ import { logger } from "../utils/logger/logger";
 
 export class GStreamerService {
   private processMap: Map<string, ChildProcessWithoutNullStreams>;
+  private stderrBuffers: Map<string, string[]>;
 
   constructor() {
     this.processMap = new Map();
+    this.stderrBuffers = new Map();
+  }
+
+  private captureStderr(
+    streamId: string,
+    label: string,
+    data: Buffer,
+  ): void {
+    const text = data.toString();
+    const lines = text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    if (lines.length === 0) {
+      return;
+    }
+
+    const existing = this.stderrBuffers.get(streamId) ?? [];
+    const next = existing.concat(lines);
+    this.stderrBuffers.set(
+      streamId,
+      next.length > 200 ? next.slice(next.length - 200) : next,
+    );
+
+    for (const line of lines) {
+      logger.error(`${label} stderr [${streamId}]: ${line}`);
+    }
+  }
+
+  private logCloseSummary(
+    streamId: string,
+    label: string,
+    code: number | null,
+    signal?: NodeJS.Signals | null,
+  ): void {
+    const recent = (this.stderrBuffers.get(streamId) ?? []).slice(-20);
+    const suffix = recent.length > 0 ? `\nLast stderr lines:\n${recent.join("\n")}` : "";
+    logger.error(
+      `${label} process closed [${streamId}] code=${code}${signal ? ` signal=${signal}` : ""}${suffix}`,
+    );
   }
 
   public startStream(streamId: string, rtspUrl: string) {
@@ -41,12 +83,13 @@ export class GStreamerService {
     });
 
     gstProcess.stderr.on("data", (data: Buffer) => {
-      logger.info(`GStreamer stderr [${streamId}]: ${data.toString()}`);
+      this.captureStderr(streamId, "GStreamer", data);
     });
 
-    gstProcess.on("close", (code: any) => {
-      logger.info(`GStreamer process closed [${streamId}] code=${code}`);
+    gstProcess.on("close", (code: any, signal: NodeJS.Signals) => {
+      this.logCloseSummary(streamId, "GStreamer", code, signal);
       this.processMap.delete(streamId);
+      this.stderrBuffers.delete(streamId);
     });
 
     gstProcess.on("error", (error: { message: any }) => {
@@ -72,68 +115,110 @@ export class GStreamerService {
       throw new Error(`Stream ${streamId} is already running`);
     }
 
+    const awsRegion = region || process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION;
+    if (!awsRegion) {
+      throw new Error(
+        "AWS region is required. Set AWS_REGION or AWS_DEFAULT_REGION, or pass the region in the request body.",
+      );
+    }
+
+
+const pipelineArgs2 = [
+  "rtspsrc",
+  `location=${rtspUrl}`,
+  "protocols=tcp",
+  "latency=1000",
+  "is-live=true",
+  "!",
+  "rtph264depay",
+  "!",
+  "h264parse",
+  "config-interval=-1",
+  "!",
+  "video/x-h264,stream-format=byte-stream,alignment=au",
+  "!",
+  "kvssink",
+  "fragment-duration=2000",
+  "key-frame-fragmentation=true",
+  `stream-name=${streamName}`,
+  `aws-region=${awsRegion}`,
+  "storage-size=1024",
+];
+
     const pipelineArgs: string[] = [
       "rtspsrc",
       `location=${rtspUrl}`,
-      "latency=200",
       "protocols=tcp",
+      "latency=1000",
+      "!",
+      "x264enc",
+      "key-int-max=60",
+      "bframes=0",
+      "speed-preset=ultrafast",
+      "tune=zerolatency",
+      //"is-live=true",
       "!",
       "rtph264depay",
       "!",
-      "queue",
-      "!",
       "h264parse",
       "config-interval=-1",
-      "!",
-      "video/x-h264,stream-format=avc,alignment=au",
+      //"!",
+     // "video/x-h264,stream-format=byte-stream,alignment=au",
       "!",
       // kvssink will package and send the stream to Kinesis Video Streams
       "kvssink",
-      "fragment-duration=1000",
+      "fragment-duration=2000",
       "key-frame-fragmentation=true",
       `stream-name=${streamName}`,
-      `aws-region=${process.env.AWS_DEFAULT_REGION}`,
+      `aws-region=${awsRegion}`,
       "storage-size=1024",
     ];
-    console.log(pipelineArgs);
-    if (region) {
-      pipelineArgs.push(`aws-region=${region}`);
-    }
 
     logger.info(
       `Starting GStreamer -> Kinesis stream: ${streamId} -> ${streamName}`,
     );
-
+    logger.info(`About to spawn gst-launch-1.0 for [${streamId}]`);
     const gstProcess: any = spawn("gst-launch-1.0", pipelineArgs, {
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    gstProcess.stderr.on("data", (data: Buffer) => {
-      console.log("---------------data----------------");
-      console.log(data.toString(), "GStreamer process error");
+    logger.info(`Spawn call returned for [${streamId}]`);
+
+    gstProcess.on("spawn", () => {
       logger.info(
-        `GStreamer(kinesis) stderr [${streamId}]: ${data.toString()}`,
+        `GStreamer(kinesis) spawned [${streamId}] for ${streamName}`,
       );
-      
     });
-    
-    gstProcess.on("close", (code: any) => {
-      console.log("---------------data----------------");
-      console.log(code, "GStreamer process error");
-      logger.info(
-        `GStreamer(kinesis) process closed [${streamId}] code=${code}`,
+
+    gstProcess.stderr.on("data", (data: Buffer) => {
+      this.captureStderr(
+        streamId,
+        "GStreamer(kinesis)",
+        data,
       );
-      //logger.info(
-      //  `\n\n\nRestarting GStreamer(kinesis) [${streamId}]: ${data.toString()}\n\n\n`,
-     // );
+    });
+
+    gstProcess.on("close", (code: any, signal: NodeJS.Signals) => {
+      this.logCloseSummary(
+        streamId,
+        "GStreamer(kinesis)",
+        code,
+        signal,
+      );
+      this.processMap.delete(streamId);
+      this.stderrBuffers.delete(streamId);
       //this.startKinesisStream(streamId, rtspUrl, streamName, region);
-      //this.processMap.delete(streamId);
     });
 
     gstProcess.on("error", (error: { message: any }) => {
       logger.error(
         `GStreamer(kinesis) process error [${streamId}]: ${error.message}`,
       );
+      //this.processMap.delete(streamId);
+      //logger.info(
+      //  `\n\n\nRestarting GStreamer(kinesis) [${streamId}]:\n\n\n`,
+      //);
+      //this.startKinesisStream(streamId, rtspUrl, streamName, region);
     });
 
     this.processMap.set(streamId, gstProcess);
@@ -181,32 +266,14 @@ export class GStreamerService {
       "fd=1",
     ];
 
-    const pipelineArgs2 = [
-      "rtspsrc",
-      `location=${rtspUrl}`,
-      `protocols=tcp`,
-      "latency=100",
-      "!",
-      "rtph264depay",
-      "!",
-      "h264parse",
-      "!",
-      "mpegtsmux",
-      "!",
-      "fdsink",
-      "fd=1",
-      `stream-name=${"SAMPLE-01"}`,
-      `aws-region=${process.env.AWS_REGION}`,
-    ];
-
     logger.info(`Starting GStreamer stdout stream: ${streamId}`);
 
-    const gstProcess = spawn("gst-launch-1.0", pipelineArgs2, {
+    const gstProcess = spawn("gst-launch-1.0", pipelineArgs, {
       stdio: ["ignore", "pipe", "pipe"],
     });
 
     gstProcess.stderr.on("data", (data: Buffer) => {
-      logger.info(`GStreamer stderr [${streamId}]: ${data.toString()}`);
+      this.captureStderr(streamId, "GStreamer", data);
     });
 
     gstProcess.on("error", (error) => {
@@ -218,6 +285,7 @@ export class GStreamerService {
       "Content-Type": "video/mp4",
       "Transfer-Encoding": "chunked",
     });
+    res.flushHeaders?.();
     gstProcess.stdout.pipe(res);
 
     req.on("close", () => {
@@ -235,10 +303,12 @@ export class GStreamerService {
 
     gstProcess.on("close", (code) => {
       logger.info(`GStreamer stdout process closed [${streamId}] code=${code}`);
-      try {
-        res.end();
-      } catch (e) {
-        // ignore
+      if (!res.writableEnded) {
+        try {
+          res.end();
+        } catch (e) {
+          // ignore
+        }
       }
     });
 
